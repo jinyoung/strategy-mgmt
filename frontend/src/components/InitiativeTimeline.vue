@@ -2,6 +2,10 @@
 import { ref, watch, computed, onMounted, inject } from 'vue'
 import { useStrategyStore } from '../stores/strategy'
 import dayjs from 'dayjs'
+import minMax from 'dayjs/plugin/minMax'
+
+// Register dayjs plugins
+dayjs.extend(minMax)
 
 const props = defineProps({
   view: { type: String, default: 'gantt' },

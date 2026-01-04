@@ -43,6 +43,15 @@ const perspectiveConfig = {
 }
 
 const config = computed(() => perspectiveConfig[props.data?.perspective] || perspectiveConfig.Financial)
+
+// Initiatives and CSFs from data
+const initiatives = computed(() => props.data?.initiatives || [])
+const csfs = computed(() => props.data?.csfs || [])
+
+// Column widths
+const strategyWidth = computed(() => props.data?.strategyWidth || 600)
+const initiativeWidth = computed(() => props.data?.initiativeWidth || 180)
+const csfWidth = computed(() => props.data?.csfWidth || 180)
 </script>
 
 <template>
@@ -67,6 +76,46 @@ const config = computed(() => perspectiveConfig[props.data?.perspective] || pers
         <div class="sidebar-count">{{ data?.nodeCount || 0 }}</div>
       </div>
     </div>
+
+    <!-- Strategy Area (nodes are placed here by VueFlow) -->
+    <div 
+      class="strategy-area"
+      :style="{ width: strategyWidth + 'px' }"
+    >
+      <!-- Strategy nodes are rendered here by VueFlow -->
+    </div>
+
+    <!-- Initiatives Column -->
+    <div 
+      class="info-column initiatives-column"
+      :style="{ 
+        left: (56 + strategyWidth) + 'px',
+        width: initiativeWidth + 'px'
+      }"
+    >
+      <ul v-if="initiatives.length > 0" class="info-list">
+        <li v-for="(item, idx) in initiatives" :key="idx" class="info-item">
+          {{ item }}
+        </li>
+      </ul>
+      <div v-else class="empty-text">-</div>
+    </div>
+
+    <!-- CSFs Column -->
+    <div 
+      class="info-column csf-column"
+      :style="{ 
+        left: (56 + strategyWidth + initiativeWidth) + 'px',
+        width: csfWidth + 'px'
+      }"
+    >
+      <ul v-if="csfs.length > 0" class="info-list">
+        <li v-for="(item, idx) in csfs" :key="idx" class="info-item">
+          {{ item }}
+        </li>
+      </ul>
+      <div v-else class="empty-text">-</div>
+    </div>
   </div>
 </template>
 
@@ -78,6 +127,7 @@ const config = computed(() => perspectiveConfig[props.data?.perspective] || pers
   height: 100%;
   position: relative;
   padding-left: 56px;
+  display: flex;
 }
 
 .group-sidebar {
@@ -125,5 +175,39 @@ const config = computed(() => perspectiveConfig[props.data?.perspective] || pers
   font-size: 11px;
   font-weight: 600;
   margin-top: 6px;
+}
+
+.strategy-area {
+  flex-shrink: 0;
+}
+
+.info-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px dashed rgba(100, 116, 139, 0.3);
+  padding: 12px 16px;
+  display: flex;
+  align-items: flex-start;
+  overflow: hidden;
+}
+
+.info-list {
+  list-style: disc;
+  padding-left: 18px;
+  margin: 0;
+  font-size: 12px;
+  color: #334155;
+}
+
+.info-item {
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+
+.empty-text {
+  color: #94a3b8;
+  font-size: 12px;
+  font-style: italic;
 }
 </style>

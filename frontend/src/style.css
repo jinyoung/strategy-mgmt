@@ -52,7 +52,34 @@ body {
   stroke-width: 3;
 }
 
-/* Handle styles are defined in StrategyMap.vue to avoid conflicts */
+/* VueFlow Handle Styles - Ensure handles are interactive */
+.vue-flow__handle {
+  pointer-events: all !important;
+  cursor: crosshair !important;
+}
+
+.vue-flow__handle.connectable {
+  cursor: crosshair !important;
+}
+
+.vue-flow__handle.connecting {
+  background: #1d4ed8 !important;
+}
+
+/* Connection line while dragging */
+.vue-flow__connection-line {
+  stroke: #3b82f6;
+  stroke-width: 2;
+}
+
+/* Highlight valid connection targets */
+.vue-flow__handle.valid {
+  background: #22c55e !important;
+}
+
+.vue-flow__handle.invalid {
+  background: #ef4444 !important;
+}
 
 /* Custom Scrollbar */
 ::-webkit-scrollbar {

@@ -7,6 +7,7 @@ import { MiniMap } from '@vue-flow/minimap'
 import { useStrategyStore } from '../stores/strategy'
 import StrategyNode from './StrategyNode.vue'
 import PerspectiveGroup from './PerspectiveGroup.vue'
+import HeaderGroup from './HeaderGroup.vue'
 
 const props = defineProps({
   perspective: String
@@ -34,9 +35,18 @@ const nodes = ref([])
 const edges = ref([])
 const isLoading = ref(false)
 
+// Hint visibility (uses localStorage to remember dismissal)
+const showDragHint = ref(!localStorage.getItem('strategy-map-hint-dismissed'))
+
+function dismissHint() {
+  showDragHint.value = false
+  localStorage.setItem('strategy-map-hint-dismissed', 'true')
+}
+
 const nodeTypes = {
   strategy: StrategyNode,
-  perspectiveGroup: PerspectiveGroup
+  perspectiveGroup: PerspectiveGroup,
+  headerGroup: HeaderGroup
 }
 
 const perspectiveColors = {
@@ -60,34 +70,105 @@ const perspectiveYPositions = {
 // Group configuration for layout
 const groupConfig = {
   width: 800,
-  height: 180,
+  height: 140,       // reduced for ellipse nodes
   sidebarWidth: 56,  // left sidebar width
   paddingLeft: 30,   // padding for strategy nodes inside group (left)
   paddingRight: 50,  // extra padding on right side for breathing room
   paddingY: 30,      // vertical padding
-  gap: 30            // gap between groups
+  gap: 0,            // no gap between groups
+  initiativeWidth: 180,  // width for initiatives column
+  csfWidth: 180,         // width for CSFs column
+  headerHeight: 50       // height for header row
+}
+
+// Header column widths (computed based on content)
+const headerConfig = ref({
+  strategyWidth: 600,
+  initiativeWidth: 180,
+  csfWidth: 180,
+  totalWidth: 960
+})
+
+// Get initiatives and CSFs for a perspective from store
+const getInitiativesForPerspective = (perspective) => {
+  const perspectiveStrategies = store.graph.nodes.filter(n => n.data.perspective === perspective)
+  const strategyIds = perspectiveStrategies.map(s => s.id)
+  
+  // Get initiatives from store that belong to these strategies
+  const initiativeNames = store.initiatives
+    .filter(i => strategyIds.includes(i.strategy_id))
+    .map(i => i.name)
+  
+  return initiativeNames.slice(0, 5) // Limit to 5 for display
+}
+
+const getCSFsForPerspective = (perspective) => {
+  // CSFs could be derived from strategy descriptions or a dedicated field
+  // For now, using placeholder logic - can be enhanced later
+  const perspectiveStrategies = store.graph.nodes.filter(n => n.data.perspective === perspective)
+  
+  // Extract potential CSFs from strategy names or add a CSF field later
+  return perspectiveStrategies
+    .filter(s => s.data.description)
+    .map(s => s.data.description.split('.')[0])
+    .slice(0, 3)
 }
 
 const updateNodesFromGraph = () => {
+  const perspectives = ['Financial', 'Customer', 'Internal', 'Learning']
+  const nodeWidth = 140  // Width of ellipse strategy node
+  
   if (!store.graph.nodes || store.graph.nodes.length === 0) {
     // Show empty group placeholders
     const allNodes = []
-    const perspectives = ['Financial', 'Customer', 'Internal', 'Learning']
+    const strategyAreaWidth = groupConfig.width - groupConfig.sidebarWidth
+    const totalWidth = groupConfig.sidebarWidth + strategyAreaWidth + groupConfig.initiativeWidth + groupConfig.csfWidth
+    
+    // Update header config
+    headerConfig.value = {
+      strategyWidth: strategyAreaWidth,
+      initiativeWidth: groupConfig.initiativeWidth,
+      csfWidth: groupConfig.csfWidth,
+      totalWidth
+    }
+    
+    // Add header node
+    allNodes.push({
+      id: 'header-group',
+      type: 'headerGroup',
+      position: { x: 0, y: 0 },
+      data: { 
+        width: totalWidth,
+        strategyWidth: strategyAreaWidth,
+        initiativeWidth: groupConfig.initiativeWidth,
+        csfWidth: groupConfig.csfWidth
+      },
+      draggable: false,
+      selectable: false,
+      zIndex: 10,
+      style: { width: `${totalWidth}px`, height: `${groupConfig.headerHeight}px` }
+    })
     
     perspectives.forEach((perspective, index) => {
+      const groupY = groupConfig.headerHeight + index * (groupConfig.height + groupConfig.gap)
       allNodes.push({
         id: `group-${perspective}`,
         type: 'perspectiveGroup',
-        position: { x: 0, y: index * (groupConfig.height + groupConfig.gap) },
+        position: { x: 0, y: groupY },
         data: { 
           perspective, 
-          width: groupConfig.width, 
+          width: totalWidth, 
           height: groupConfig.height,
-          nodeCount: 0
+          nodeCount: 0,
+          strategyWidth: strategyAreaWidth,
+          initiativeWidth: groupConfig.initiativeWidth,
+          csfWidth: groupConfig.csfWidth,
+          initiatives: [],
+          csfs: []
         },
         draggable: false,
         selectable: true,
-        style: { width: `${groupConfig.width}px`, height: `${groupConfig.height}px` }
+        style: { width: `${totalWidth}px`, height: `${groupConfig.height}px` }
       })
     })
     
@@ -105,27 +186,57 @@ const updateNodesFromGraph = () => {
   })
   
   const allNodes = []
-  const perspectives = ['Financial', 'Customer', 'Internal', 'Learning']
   
-  // First pass: calculate the maximum width needed across all groups
-  let maxGroupWidth = groupConfig.width
-  const nodeWidth = 220  // Width of strategy node
+  // First pass: calculate the maximum strategy area width needed
+  let maxStrategyAreaWidth = groupConfig.width - groupConfig.sidebarWidth
   perspectives.forEach(perspective => {
     const strategyNodes = perspectiveGroups[perspective] || []
     const nodeCount = strategyNodes.length
-    // Calculate width: sidebar + left padding + (nodes * spacing) + node width + right padding
+    // Calculate strategy area width
     const calculatedWidth = Math.max(
-      groupConfig.width, 
-      groupConfig.sidebarWidth + groupConfig.paddingLeft + (nodeCount > 0 ? (nodeCount - 1) * 240 + nodeWidth : 0) + groupConfig.paddingRight
+      maxStrategyAreaWidth, 
+      groupConfig.paddingLeft + (nodeCount > 0 ? (nodeCount - 1) * 180 + nodeWidth : 0) + groupConfig.paddingRight
     )
-    maxGroupWidth = Math.max(maxGroupWidth, calculatedWidth)
+    maxStrategyAreaWidth = Math.max(maxStrategyAreaWidth, calculatedWidth)
+  })
+  
+  // Total width = sidebar + strategy area + initiatives + CSFs
+  const totalWidth = groupConfig.sidebarWidth + maxStrategyAreaWidth + groupConfig.initiativeWidth + groupConfig.csfWidth
+  
+  // Update header config
+  headerConfig.value = {
+    strategyWidth: maxStrategyAreaWidth,
+    initiativeWidth: groupConfig.initiativeWidth,
+    csfWidth: groupConfig.csfWidth,
+    totalWidth
+  }
+  
+  // Add header node
+  allNodes.push({
+    id: 'header-group',
+    type: 'headerGroup',
+    position: { x: 0, y: 0 },
+    data: { 
+      width: totalWidth,
+      strategyWidth: maxStrategyAreaWidth,
+      initiativeWidth: groupConfig.initiativeWidth,
+      csfWidth: groupConfig.csfWidth
+    },
+    draggable: false,
+    selectable: false,
+    zIndex: 10,
+    style: { width: `${totalWidth}px`, height: `${groupConfig.headerHeight}px` }
   })
   
   // Second pass: create groups with uniform width
   perspectives.forEach((perspective, groupIndex) => {
     const strategyNodes = perspectiveGroups[perspective] || []
     const nodeCount = strategyNodes.length
-    const groupY = groupIndex * (groupConfig.height + groupConfig.gap)
+    const groupY = groupConfig.headerHeight + groupIndex * (groupConfig.height + groupConfig.gap)
+    
+    // Get initiatives and CSFs for this perspective
+    const initiatives = getInitiativesForPerspective(perspective)
+    const csfs = getCSFsForPerspective(perspective)
     
     // Create group node with uniform width
     allNodes.push({
@@ -134,14 +245,19 @@ const updateNodesFromGraph = () => {
       position: { x: 0, y: groupY },
       data: { 
         perspective, 
-        width: maxGroupWidth, 
+        width: totalWidth, 
         height: groupConfig.height,
-        nodeCount
+        nodeCount,
+        strategyWidth: maxStrategyAreaWidth,
+        initiativeWidth: groupConfig.initiativeWidth,
+        csfWidth: groupConfig.csfWidth,
+        initiatives,
+        csfs
       },
       draggable: false,
       selectable: true,
       zIndex: -1,  // Behind strategy nodes
-      style: { width: `${maxGroupWidth}px`, height: `${groupConfig.height}px` }
+      style: { width: `${totalWidth}px`, height: `${groupConfig.height}px` }
     })
     
     // Create strategy nodes inside group
@@ -159,7 +275,7 @@ const updateNodesFromGraph = () => {
       // Add sidebarWidth to X position for left sidebar layout
       const x = isInGroup && storedX !== undefined 
         ? storedX 
-        : groupConfig.sidebarWidth + groupConfig.paddingLeft + indexInGroup * 240
+        : groupConfig.sidebarWidth + groupConfig.paddingLeft + indexInGroup * 180
       const y = isInGroup && storedY !== undefined 
         ? storedY 
         : groupY + groupConfig.paddingY
@@ -187,9 +303,9 @@ const updateNodesFromGraph = () => {
       id: edge.id,
       source: edge.source,  // child
       target: edge.target,  // parent
-      sourceHandle: isChildOf ? 'target' : 'source',  // child's top handle for CHILD_OF
-      targetHandle: isChildOf ? 'source' : 'target',  // parent's bottom handle for CHILD_OF
-      type: 'smoothstep',
+      sourceHandle: isChildOf ? 'top' : 'bottom',  // child's top handle for CHILD_OF
+      targetHandle: isChildOf ? 'bottom-target' : 'top-target',  // parent's bottom handle for CHILD_OF
+      type: 'straight',
       animated: false,
       selectable: true,
       style: { stroke: '#94a3b8', strokeWidth: 2, cursor: 'pointer' },
@@ -210,7 +326,11 @@ const loadGraph = async () => {
   isLoading.value = true
   
   try {
-    await store.fetchGraph(props.perspective || null)
+    // Fetch graph and initiatives in parallel
+    await Promise.all([
+      store.fetchGraph(props.perspective || null),
+      store.fetchInitiatives()
+    ])
     updateNodesFromGraph()
     
     // Recalculate group bounds after loading
@@ -252,6 +372,77 @@ const onNodeClick = (event) => {
   }
 }
 
+// Calculate the best handles based on relative node positions
+const calculateBestHandles = (sourceNode, targetNode) => {
+  const sx = sourceNode.position?.x || 0
+  const sy = sourceNode.position?.y || 0
+  const tx = targetNode.position?.x || 0
+  const ty = targetNode.position?.y || 0
+  
+  // Calculate the angle between the two nodes
+  const dx = tx - sx
+  const dy = ty - sy
+  const angle = Math.atan2(dy, dx) * (180 / Math.PI)
+  
+  // Determine best handle based on angle
+  // Angle ranges: 
+  // -22.5 to 22.5: right
+  // 22.5 to 67.5: bottom-right
+  // 67.5 to 112.5: bottom
+  // 112.5 to 157.5: bottom-left
+  // 157.5 to 180 or -180 to -157.5: left
+  // -157.5 to -112.5: top-left
+  // -112.5 to -67.5: top
+  // -67.5 to -22.5: top-right
+  
+  let sourceHandle, targetHandle
+  
+  if (angle >= -22.5 && angle < 22.5) {
+    sourceHandle = 'right'
+    targetHandle = 'left-target'
+  } else if (angle >= 22.5 && angle < 67.5) {
+    sourceHandle = 'bottom-right'
+    targetHandle = 'top-left-target'
+  } else if (angle >= 67.5 && angle < 112.5) {
+    sourceHandle = 'bottom'
+    targetHandle = 'top-target'
+  } else if (angle >= 112.5 && angle < 157.5) {
+    sourceHandle = 'bottom-left'
+    targetHandle = 'top-right-target'
+  } else if (angle >= 157.5 || angle < -157.5) {
+    sourceHandle = 'left'
+    targetHandle = 'right-target'
+  } else if (angle >= -157.5 && angle < -112.5) {
+    sourceHandle = 'top-left'
+    targetHandle = 'bottom-right-target'
+  } else if (angle >= -112.5 && angle < -67.5) {
+    sourceHandle = 'top'
+    targetHandle = 'bottom-target'
+  } else {
+    sourceHandle = 'top-right'
+    targetHandle = 'bottom-left-target'
+  }
+  
+  return { sourceHandle, targetHandle }
+}
+
+// Validate if a connection is allowed
+const isValidConnection = (connection) => {
+  // Allow connections between any strategy nodes
+  const sourceNode = nodes.value.find(n => n.id === connection.source)
+  const targetNode = nodes.value.find(n => n.id === connection.target)
+  
+  // Don't allow connections to/from group nodes
+  if (!sourceNode || !targetNode) return false
+  if (sourceNode.type === 'perspectiveGroup' || sourceNode.type === 'headerGroup') return false
+  if (targetNode.type === 'perspectiveGroup' || targetNode.type === 'headerGroup') return false
+  
+  // Don't allow self-connections
+  if (connection.source === connection.target) return false
+  
+  return true
+}
+
 // Handle new connections between nodes (event-based)
 const handleConnect = async (connection) => {
   console.log('Connect:', connection)
@@ -265,13 +456,32 @@ const handleConnect = async (connection) => {
   const sourceIndex = perspectiveOrder.indexOf(sourceNode.data?.perspective)
   const targetIndex = perspectiveOrder.indexOf(targetNode.data?.perspective)
   
-  let parentId, childId
+  // For CHILD_OF edges: edge.source = child, edge.target = parent
+  // Parent should be higher in hierarchy (lower index)
+  let parentId, childId, edgeSourceHandle, edgeTargetHandle
+  
+  // Get the actual handles from the connection (removing -target suffix if present)
+  const connSourceHandle = connection.sourceHandle?.replace('-target', '') || 'bottom'
+  const connTargetHandle = connection.targetHandle?.replace('-target', '') || 'top'
+  
   if (sourceIndex <= targetIndex) {
+    // Drag source (connection.source) is higher = parent
+    // Drag target (connection.target) is lower = child
+    // Edge goes FROM child TO parent
     parentId = connection.source
     childId = connection.target
+    // Child's handle = where we dropped (connTargetHandle as source)
+    // Parent's handle = where we started (connSourceHandle as target)
+    edgeSourceHandle = connTargetHandle
+    edgeTargetHandle = connSourceHandle + '-target'
   } else {
+    // Drag target (connection.target) is higher = parent  
+    // Drag source (connection.source) is lower = child
+    // Edge goes FROM child TO parent (same as drag direction)
     parentId = connection.target
     childId = connection.source
+    edgeSourceHandle = connSourceHandle
+    edgeTargetHandle = connTargetHandle + '-target'
   }
   
   // Check if edge already exists
@@ -298,9 +508,9 @@ const handleConnect = async (connection) => {
         id: `${childId}-${parentId}`,
         source: childId,
         target: parentId,
-        sourceHandle: 'target',
-        targetHandle: 'source',
-        type: 'smoothstep',
+        sourceHandle: edgeSourceHandle,
+        targetHandle: edgeTargetHandle,
+        type: 'straight',
         animated: false,
         selectable: true,
         style: { stroke: '#94a3b8', strokeWidth: 2, cursor: 'pointer' },
@@ -326,17 +536,19 @@ const handleConnect = async (connection) => {
 // Groups are always packed tightly - no gaps between them
 // All groups have the same width (widest group's width)
 // Called only on drag stop to avoid recursion issues
+// IMPORTANT: This does NOT reposition nodes - only resizes groups to contain them
 const recalculateGroups = () => {
   const perspectives = ['Financial', 'Customer', 'Internal', 'Learning']
   const sidebarWidth = 56  // Left sidebar width
   const paddingLeft = 30
   const paddingRight = 50  // Extra right padding for breathing room
   const paddingY = 30
-  const nodeWidth = 220
-  const nodeHeight = 140
-  const minGroupWidth = 600
-  const minGroupHeight = 180
-  const groupGap = 30
+  const nodeWidth = 140   // Ellipse node width
+  const nodeHeight = 80   // Ellipse node height
+  const minStrategyAreaWidth = 600 - sidebarWidth
+  const minGroupHeight = 140
+  const groupGap = groupConfig.gap
+  const headerHeight = groupConfig.headerHeight
   
   // Get all strategy nodes grouped by perspective
   const strategyNodes = nodes.value.filter(n => n.type === 'strategy')
@@ -346,26 +558,28 @@ const recalculateGroups = () => {
     groupedByPerspective[p] = strategyNodes.filter(n => n.data?.perspective === p)
   })
   
-  // First pass: calculate relative positions within each perspective
+  // First pass: calculate bounds for each perspective based on actual node positions
   const perspectiveBounds = {}
-  let maxGroupWidth = minGroupWidth
+  let maxStrategyAreaWidth = minStrategyAreaWidth
   
   perspectives.forEach(perspective => {
     const perspectiveNodes = groupedByPerspective[perspective]
     
     if (perspectiveNodes.length === 0) {
       perspectiveBounds[perspective] = {
-        relativeNodes: [],
-        contentWidth: 0,
-        contentHeight: 0,
-        groupWidth: minGroupWidth,
+        nodes: [],
+        minX: sidebarWidth + paddingLeft,
+        maxX: sidebarWidth + paddingLeft,
+        minY: 0,
+        maxY: 0,
+        strategyAreaWidth: minStrategyAreaWidth,
         groupHeight: minGroupHeight,
         nodeCount: 0
       }
       return
     }
     
-    // Calculate bounding box
+    // Calculate bounding box of nodes at their CURRENT positions
     let minX = Infinity, maxX = -Infinity
     let minY = Infinity, maxY = -Infinity
     
@@ -376,33 +590,53 @@ const recalculateGroups = () => {
       maxY = Math.max(maxY, node.position.y + nodeHeight)
     })
     
-    // Store relative positions (relative to group's content area start)
-    const relativeNodes = perspectiveNodes.map(node => ({
-      node,
-      relativeX: node.position.x - minX,
-      relativeY: node.position.y - minY
-    }))
-    
     const contentWidth = maxX - minX
     const contentHeight = maxY - minY
-    // Group width: sidebar + left padding + content + right padding
-    const groupWidth = Math.max(minGroupWidth, sidebarWidth + paddingLeft + contentWidth + paddingRight)
+    
+    // Strategy area needs to contain nodes from their current X positions
+    // Calculate required width: from sidebar to rightmost node + padding
+    const requiredWidth = maxX - sidebarWidth + paddingRight
+    const strategyAreaWidth = Math.max(minStrategyAreaWidth, requiredWidth)
     
     // Track the maximum width
-    maxGroupWidth = Math.max(maxGroupWidth, groupWidth)
+    maxStrategyAreaWidth = Math.max(maxStrategyAreaWidth, strategyAreaWidth)
     
     perspectiveBounds[perspective] = {
-      relativeNodes,
-      contentWidth,
+      nodes: perspectiveNodes,
+      minX,
+      maxX,
+      minY,
+      maxY,
       contentHeight,
-      groupWidth,
+      strategyAreaWidth,
       groupHeight: Math.max(minGroupHeight, contentHeight + paddingY * 2),
       nodeCount: perspectiveNodes.length
     }
   })
   
-  // Second pass: position groups sequentially from top, all with same width
-  let currentY = 0
+  // Total width = sidebar + strategy area + initiatives + CSFs
+  const totalWidth = sidebarWidth + maxStrategyAreaWidth + groupConfig.initiativeWidth + groupConfig.csfWidth
+  
+  // Update header config
+  headerConfig.value = {
+    strategyWidth: maxStrategyAreaWidth,
+    initiativeWidth: groupConfig.initiativeWidth,
+    csfWidth: groupConfig.csfWidth,
+    totalWidth
+  }
+  
+  // Update header node
+  const headerNode = nodes.value.find(n => n.id === 'header-group')
+  if (headerNode) {
+    headerNode.style = { width: `${totalWidth}px`, height: `${groupConfig.headerHeight}px` }
+    headerNode.data.width = totalWidth
+    headerNode.data.strategyWidth = maxStrategyAreaWidth
+    headerNode.data.initiativeWidth = groupConfig.initiativeWidth
+    headerNode.data.csfWidth = groupConfig.csfWidth
+  }
+  
+  // Second pass: position groups sequentially, adjusting node Y positions if group moved
+  let currentY = headerHeight
   
   perspectives.forEach(perspective => {
     const bounds = perspectiveBounds[perspective]
@@ -410,25 +644,34 @@ const recalculateGroups = () => {
     
     if (!groupNode) return
     
-    // Group always starts at currentY (packed tightly)
     const groupX = 0
     const groupY = currentY
     
-    // Update group position and size (use maxGroupWidth for all)
+    // Get initiatives and CSFs for this perspective
+    const initiatives = getInitiativesForPerspective(perspective)
+    const csfs = getCSFsForPerspective(perspective)
+    
+    // Calculate how much the group Y position changed
+    const oldGroupY = groupNode.position.y
+    const deltaY = groupY - oldGroupY
+    
+    // Update group position and size
     groupNode.position = { x: groupX, y: groupY }
-    groupNode.style = { width: `${maxGroupWidth}px`, height: `${bounds.groupHeight}px` }
-    groupNode.data.width = maxGroupWidth
+    groupNode.style = { width: `${totalWidth}px`, height: `${bounds.groupHeight}px` }
+    groupNode.data.width = totalWidth
     groupNode.data.height = bounds.groupHeight
     groupNode.data.nodeCount = bounds.nodeCount
+    groupNode.data.strategyWidth = maxStrategyAreaWidth
+    groupNode.data.initiativeWidth = groupConfig.initiativeWidth
+    groupNode.data.csfWidth = groupConfig.csfWidth
+    groupNode.data.initiatives = initiatives
+    groupNode.data.csfs = csfs
     
-    // Position nodes relative to the group (add sidebarWidth to X)
-    if (bounds.relativeNodes.length > 0) {
-      const nodeStartX = groupX + sidebarWidth + paddingLeft
-      const nodeStartY = groupY + paddingY
-      
-      bounds.relativeNodes.forEach(({ node, relativeX, relativeY }) => {
-        node.position.x = nodeStartX + relativeX
-        node.position.y = nodeStartY + relativeY
+    // Only adjust node Y positions if the group moved vertically
+    // This keeps nodes in their relative positions within the group
+    if (deltaY !== 0 && bounds.nodes.length > 0) {
+      bounds.nodes.forEach(node => {
+        node.position.y += deltaY
       })
     }
     
@@ -516,25 +759,25 @@ const handleNodeDrag = (event) => {
 }
 
 // Lightweight version that only adjusts group bounds during drag
-// Doesn't move nodes (to avoid recursion), but shows visual feedback
+// Doesn't move nodes - only resizes groups to contain nodes at their current positions
 // All groups have the same width (widest group's width)
 const recalculateGroupBoundsOnly = () => {
   const perspectives = ['Financial', 'Customer', 'Internal', 'Learning']
   const sidebarWidth = 56
-  const paddingLeft = 30
   const paddingRight = 50  // Extra right padding for breathing room
   const paddingY = 30
-  const nodeWidth = 220
-  const nodeHeight = 140
-  const minGroupWidth = 600
-  const minGroupHeight = 180
-  const groupGap = 30
+  const nodeWidth = 140   // Ellipse node width
+  const nodeHeight = 80   // Ellipse node height
+  const minStrategyAreaWidth = 600 - sidebarWidth
+  const minGroupHeight = 140
+  const groupGap = groupConfig.gap
+  const headerHeight = groupConfig.headerHeight
   
   const strategyNodes = nodes.value.filter(n => n.type === 'strategy')
   
   // Calculate bounds for each perspective
   const groupBounds = []
-  let maxGroupWidth = minGroupWidth
+  let maxStrategyAreaWidth = minStrategyAreaWidth
   
   perspectives.forEach(perspective => {
     const perspectiveNodes = strategyNodes.filter(n => n.data?.perspective === perspective)
@@ -545,14 +788,14 @@ const recalculateGroupBoundsOnly = () => {
     if (perspectiveNodes.length === 0) {
       groupBounds.push({
         groupNode,
-        width: minGroupWidth,
+        strategyAreaWidth: minStrategyAreaWidth,
         height: minGroupHeight,
         nodeCount: 0
       })
       return
     }
     
-    // Calculate bounding box
+    // Calculate bounding box at current node positions
     let minX = Infinity, maxX = -Infinity
     let minY = Infinity, maxY = -Infinity
     
@@ -563,48 +806,63 @@ const recalculateGroupBoundsOnly = () => {
       maxY = Math.max(maxY, node.position.y + nodeHeight)
     })
     
-    // Calculate group size to contain nodes (sidebarWidth for left side, extra padding on right)
-    const contentWidth = maxX - minX
-    const newWidth = Math.max(minGroupWidth, sidebarWidth + paddingLeft + contentWidth + paddingRight)
+    // Calculate strategy area size based on actual node positions (from sidebar to rightmost node)
+    const requiredWidth = maxX - sidebarWidth + paddingRight
+    const strategyAreaWidth = Math.max(minStrategyAreaWidth, requiredWidth)
     const newHeight = Math.max(minGroupHeight, maxY - minY + paddingY * 2)
-    const newX = minX - sidebarWidth - paddingLeft
     const newY = minY - paddingY
     
-    // Track the maximum width
-    maxGroupWidth = Math.max(maxGroupWidth, newWidth)
+    // Track the maximum strategy area width
+    maxStrategyAreaWidth = Math.max(maxStrategyAreaWidth, strategyAreaWidth)
     
     groupBounds.push({
       groupNode,
-      x: newX,
       y: newY,
-      width: newWidth,
+      strategyAreaWidth,
       height: newHeight,
       nodeCount: perspectiveNodes.length
     })
   })
   
-  // Pack groups vertically (adjust Y positions to remove gaps)
-  // All groups use the same width (maxGroupWidth)
-  let currentY = 0
+  // Total width = sidebar + strategy area + initiatives + CSFs
+  const totalWidth = sidebarWidth + maxStrategyAreaWidth + groupConfig.initiativeWidth + groupConfig.csfWidth
+  
+  // Update header config
+  headerConfig.value = {
+    strategyWidth: maxStrategyAreaWidth,
+    initiativeWidth: groupConfig.initiativeWidth,
+    csfWidth: groupConfig.csfWidth,
+    totalWidth
+  }
+  
+  // Update header node
+  const headerNode = nodes.value.find(n => n.id === 'header-group')
+  if (headerNode) {
+    headerNode.style = { width: `${totalWidth}px`, height: `${groupConfig.headerHeight}px` }
+    headerNode.data.width = totalWidth
+    headerNode.data.strategyWidth = maxStrategyAreaWidth
+    headerNode.data.initiativeWidth = groupConfig.initiativeWidth
+    headerNode.data.csfWidth = groupConfig.csfWidth
+  }
+  
+  // Update group sizes - groups always start at x=0
+  // All groups use the same total width
+  let currentY = headerHeight
   
   groupBounds.forEach(bounds => {
     const { groupNode, height, nodeCount } = bounds
     
-    // For groups with nodes, check if they need to move up
-    if (nodeCount > 0 && bounds.y !== undefined) {
-      // Position group to contain nodes, but ensure it's not above currentY
-      const groupY = Math.max(currentY, bounds.y)
-      groupNode.position = { x: bounds.x, y: groupY }
-    } else {
-      // Empty group - position at currentY
-      groupNode.position = { x: 0, y: currentY }
-    }
+    // Group always at x=0, y follows sequential layout
+    groupNode.position = { x: 0, y: currentY }
     
-    // Use maxGroupWidth for all groups
-    groupNode.style = { width: `${maxGroupWidth}px`, height: `${height}px` }
-    groupNode.data.width = maxGroupWidth
+    // Use totalWidth for all groups
+    groupNode.style = { width: `${totalWidth}px`, height: `${height}px` }
+    groupNode.data.width = totalWidth
     groupNode.data.height = height
     groupNode.data.nodeCount = nodeCount
+    groupNode.data.strategyWidth = maxStrategyAreaWidth
+    groupNode.data.initiativeWidth = groupConfig.initiativeWidth
+    groupNode.data.csfWidth = groupConfig.csfWidth
     
     // Next group starts after this one
     currentY = groupNode.position.y + height + groupGap
@@ -671,15 +929,22 @@ const handleConnectEnd = async (event) => {
     const targetIndex = perspectiveOrder.indexOf(targetNode.data?.perspective)
     
     // Source (parent) should be at same or higher level than target (child)
-    let parentId, childId
+    let parentId, childId, childNode, parentNode
     
     if (sourceIndex <= targetIndex) {
       parentId = currentSource
       childId = targetNodeId
+      parentNode = sourceNode
+      childNode = targetNode
     } else {
       parentId = targetNodeId
       childId = currentSource
+      parentNode = targetNode
+      childNode = sourceNode
     }
+    
+    // Calculate best handles based on relative positions
+    const { sourceHandle, targetHandle } = calculateBestHandles(childNode, parentNode)
     
     try {
       const response = await fetch('http://localhost:8000/api/strategies/relations', {
@@ -697,9 +962,9 @@ const handleConnectEnd = async (event) => {
           id: `${childId}-${parentId}`,
           source: childId,
           target: parentId,
-          sourceHandle: 'target',
-          targetHandle: 'source',
-          type: 'smoothstep',
+          sourceHandle: sourceHandle,
+          targetHandle: targetHandle,
+          type: 'straight',
           animated: false,
           selectable: true,
           style: { stroke: '#94a3b8', strokeWidth: 2, cursor: 'pointer' },
@@ -830,7 +1095,7 @@ const cancelNewNode = () => {
 
 // MiniMap node color - hide group nodes (transparent), show only strategy nodes
 const nodeColor = (node) => {
-  if (node.type === 'perspectiveGroup') return 'transparent'
+  if (node.type === 'perspectiveGroup' || node.type === 'headerGroup') return 'transparent'
   return perspectiveColors[node.data?.perspective] || '#64748b'
 }
 
@@ -852,8 +1117,10 @@ defineExpose({ refreshGraph })
       v-model:nodes="nodes" 
       v-model:edges="edges"
       :node-types="nodeTypes"
-      :default-edge-options="{ type: 'smoothstep' }"
+      :default-edge-options="{ type: 'straight' }"
       :connection-mode="'loose'"
+      :connection-radius="40"
+      :is-valid-connection="isValidConnection"
       :snap-to-grid="true"
       :snap-grid="[20, 20]"
       :fit-view-on-init="true"
@@ -902,9 +1169,16 @@ defineExpose({ refreshGraph })
       </template>
     </VueFlow>
 
-    <!-- Tip -->
-    <div class="absolute top-4 right-4 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-700">
-      💡 하단 핸들을 빈 공간에 드래그하여 하위 전략 추가
+    <!-- Tip (dismissable, saved to localStorage) -->
+    <div 
+      v-if="showDragHint"
+      @click="dismissHint"
+      class="absolute top-4 right-4 bg-blue-50 border border-blue-200 rounded-lg px-3 py-2 text-xs text-blue-700 z-50 cursor-pointer hover:bg-blue-100 transition-colors flex items-center gap-2"
+    >
+      <span>💡 하단 핸들을 빈 공간에 드래그하여 하위 전략 추가</span>
+      <svg class="w-3.5 h-3.5 text-blue-400 hover:text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+      </svg>
     </div>
 
     <!-- New Node Modal -->
@@ -1044,6 +1318,12 @@ defineExpose({ refreshGraph })
 
 .strategy-flow .vue-flow__node-perspectiveGroup .perspective-group {
   pointer-events: auto;
+}
+
+/* Header group node styles */
+.strategy-flow .vue-flow__node-headerGroup {
+  z-index: 5 !important;
+  pointer-events: none;
 }
 
 /* Handle styles - positioned correctly */
